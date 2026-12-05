@@ -28,7 +28,6 @@
     th { width: 38%; color: var(--muted); font-weight: 600; }
     td { font-weight: 500; color: var(--text); word-break: break-word; }
     .footer-note { margin-top: 18px; padding: 12px; background: #f8fafc; border-radius: 8px; font-size: 12px; color: var(--muted); line-height: 1.5; text-align: left; border-left: 3px solid var(--primary); }
-    /* Panel Pembuat QR (Khusus Admin) */
     #admin-panel { display: none; padding: 24px; border-top: 2px dashed var(--border); background: #fafafa; text-align: left; }
     #admin-panel h2 { margin: 0 0 14px; font-size: 16px; color: var(--primary); }
     .form-group { margin-bottom: 12px; }
@@ -36,7 +35,8 @@
     .form-group input, .form-group textarea { width: 100%; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
     button { width: 100%; padding: 11px; background: var(--primary); color: #fff; border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; margin-top: 6px; }
     button:hover { opacity: 0.92; }
-    #qr-result { margin-top: 18px; text-align: center; display: none; padding: 16px; background: #fff; border: 1px solid var(--border); border-radius: 10px; }
+    #sync-status { margin-top: 10px; font-size: 12px; font-weight: 600; text-align: center; padding: 8px; border-radius: 6px; display: none; }
+    #qr-result { margin-top: 16px; text-align: center; display: none; padding: 16px; background: #fff; border: 1px solid var(--border); border-radius: 10px; }
     #qrcode { display: flex; justify-content: center; margin: 12px 0; }
     .url-box { width: 100%; font-size: 11px; padding: 8px; background: #f1f5f9; border: 1px solid var(--border); border-radius: 6px; margin-top: 8px; }
   </style>
@@ -65,12 +65,12 @@
     </div>
   </div>
 
-  <!-- PANEL GENERATOR QR (BUKA DENGAN MENAMBAHKAN #admin DI AKHIR URL) -->
+  <!-- PANEL GENERATOR QR (BUKA DENGAN #admin) -->
   <div id="admin-panel">
     <h2>Buat QR Pengesahan Baru</h2>
     <div class="form-group">
       <label>Nama Penanda Tangan</label>
-      <input type="text" id="in-nama" placeholder="Contoh: Mohammad Asep Junaedi" />
+      <input type="text" id="in-nama" value="Mohammad Asep Junaedi" />
     </div>
     <div class="form-group">
       <label>Jabatan / Instansi</label>
@@ -82,7 +82,7 @@
     </div>
     <div class="form-group">
       <label>Tanggal Pengesahan</label>
-      <input type="text" id="in-tanggal" placeholder="Contoh: 04 Desember 2026" />
+      <input type="text" id="in-tanggal" placeholder="Contoh: 05 Desember 2026" />
     </div>
     <div class="form-group">
       <label>Lokasi (Dimana)</label>
@@ -92,7 +92,9 @@
       <label>Untuk Apa / Keperluan</label>
       <textarea id="in-keperluan" rows="2" placeholder="Contoh: Pengesahan surat jalan pengiriman barang ke PT XYZ"></textarea>
     </div>
-    <button onclick="generateQR()">Generate Link &amp; QR Code</button>
+    <button id="btn-generate" onclick="generateAndSave()">Generate QR &amp; Simpan ke Google Sheets</button>
+
+    <div id="sync-status"></div>
 
     <div id="qr-result">
       <div style="font-size:13px;font-weight:600;color:#047857;">QR Code Siap Diunduh / Ditempel:</div>
@@ -104,6 +106,8 @@
 </div>
 
 <script>
+  const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxKVhFseNmu8ANT8Lznd-IjIGpo9Hhnwel0A73_Ytj-aC4-kwkGt6FIqFYwHdAGFMGZ/exec";
+
   const params = new URLSearchParams(window.location.search);
   const fields = ['nama', 'jabatan', 'nomor', 'tanggal', 'lokasi', 'keperluan'];
 
@@ -112,24 +116,27 @@
     if (val) document.getElementById('v-' + f).textContent = val;
   });
 
-  // Munculkan form generator hanya jika URL diakhiri #admin atau belum ada parameter
   if (window.location.hash === '#admin' || !params.has('nama')) {
     document.getElementById('admin-panel').style.display = 'block';
   }
 
-  function generateQR() {
+  async function generateAndSave() {
     const baseUrl = window.location.origin + window.location.pathname;
     const newParams = new URLSearchParams();
+    const payload = {};
 
     fields.forEach(f => {
-      const val = document.getElementById('in-' + f).value.trim();
-      newParams.set(f, val || '-');
-      document.getElementById('v-' + f).textContent = val || '-';
+      const val = document.getElementById('in-' + f).value.trim() || '-';
+      newParams.set(f, val);
+      payload[f] = val;
+      document.getElementById('v-' + f).textContent = val;
     });
 
     const finalUrl = baseUrl + '?' + newParams.toString();
+    payload.url = finalUrl;
     document.getElementById('generated-url').value = finalUrl;
 
+    // 1. Buat QR Code langsung di layar
     const qrContainer = document.getElementById('qrcode');
     qrContainer.innerHTML = '';
     new QRCode(qrContainer, {
@@ -138,8 +145,30 @@
       height: 200,
       correctLevel: QRCode.CorrectLevel.M
     });
-
     document.getElementById('qr-result').style.display = 'block';
+
+    // 2. Kirim otomatis ke Google Sheets
+    const statusBox = document.getElementById('sync-status');
+    statusBox.style.display = 'block';
+    statusBox.style.background = "#e0f2fe";
+    statusBox.style.color = "#075985";
+    statusBox.textContent = "Menyimpan log pengesahan ke Google Sheets...";
+
+    try {
+      await fetch(SCRIPT_URL, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload)
+      });
+      statusBox.style.background = "#ecfdf5";
+      statusBox.style.color = "#047857";
+      statusBox.textContent = "✔ Tersimpan otomatis ke Google Sheets (Log Pengesahan TTD Elektronik)";
+    } catch (e) {
+      statusBox.style.background = "#fee2e2";
+      statusBox.style.color = "#991b1b";
+      statusBox.textContent = "Gagal mengirim log ke Google Sheets: " + e.message;
+    }
   }
 
   function downloadQR() {
