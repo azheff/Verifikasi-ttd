@@ -86,7 +86,7 @@
     </div>
     <div class="form-group">
       <label>Lokasi (Dimana)</label>
-      <input type="text" id="in-lokasi" placeholder="Contoh: Penjaringan, Jakarta Utara" />
+      <input type="text" id="in-lokasi" placeholder="Contoh: PIK, Penjaringan - Jakarta Utara" />
     </div>
     <div class="form-group">
       <label>Untuk Apa / Keperluan</label>
@@ -116,14 +116,72 @@
     if (val) document.getElementById('v-' + f).textContent = val;
   });
 
-  if (window.location.hash === '#admin' || !params.has('nama')) {
+  const isAdminView = (window.location.hash === '#admin' || !params.has('nama'));
+  if (isAdminView) {
     document.getElementById('admin-panel').style.display = 'block';
   }
+
+  function detectDeviceInfo() {
+    const ua = navigator.userAgent || "Unknown";
+    let os = "Perangkat Lain";
+    if (/android/i.test(ua)) os = "Android";
+    else if (/iphone|ipad|ipod/i.test(ua)) os = "iOS (iPhone/iPad)";
+    else if (/windows/i.test(ua)) os = "Windows PC";
+    else if (/macintosh|mac os x/i.test(ua)) os = "macOS";
+    else if (/linux/i.test(ua)) os = "Linux";
+
+    let browser = "Browser";
+    if (/edg/i.test(ua)) browser = "Edge";
+    else if (/opr|opera/i.test(ua)) browser = "Opera";
+    else if (/chrome|crios/i.test(ua)) browser = "Chrome";
+    else if (/firefox|fxios/i.test(ua)) browser = "Firefox";
+    else if (/safari/i.test(ua)) browser = "Safari";
+
+    return `${os} - ${browser} | ${ua.slice(0, 90)}`;
+  }
+
+  async function recordScanLog() {
+    if (isAdminView || !params.has('nomor')) return;
+
+    let lokasiScan = "Kota/Wilayah tidak terdeteksi";
+    try {
+      const res = await fetch("https://ipapi.co/json/", { cache: "no-store" });
+      if (res.ok) {
+        const geo = await res.json();
+        const parts = [geo.city, geo.region, geo.country_name].filter(Boolean);
+        if (parts.length) {
+          lokasiScan = parts.join(", ") + (geo.ip ? ` (IP: ${geo.ip})` : "");
+        }
+      }
+    } catch (_) {
+      // Abaikan jika diblokir ad-blocker/jaringan
+    }
+
+    const scanPayload = {
+      logType: "scan",
+      nomor: params.get('nomor') || "-",
+      keperluan: params.get('keperluan') || "-",
+      scannerInfo: detectDeviceInfo(),
+      lokasiScan: lokasiScan,
+      statusScan: "Halaman verifikasi dibuka via QR"
+    };
+
+    try {
+      await fetch(SCRIPT_URL, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(scanPayload)
+      });
+    } catch (_) {}
+  }
+
+  recordScanLog();
 
   async function generateAndSave() {
     const baseUrl = window.location.origin + window.location.pathname;
     const newParams = new URLSearchParams();
-    const payload = {};
+    const payload = { logType: "generate" };
 
     fields.forEach(f => {
       const val = document.getElementById('in-' + f).value.trim() || '-';
@@ -136,7 +194,6 @@
     payload.url = finalUrl;
     document.getElementById('generated-url').value = finalUrl;
 
-    // 1. Buat QR Code langsung di layar
     const qrContainer = document.getElementById('qrcode');
     qrContainer.innerHTML = '';
     new QRCode(qrContainer, {
@@ -147,7 +204,6 @@
     });
     document.getElementById('qr-result').style.display = 'block';
 
-    // 2. Kirim otomatis ke Google Sheets
     const statusBox = document.getElementById('sync-status');
     statusBox.style.display = 'block';
     statusBox.style.background = "#e0f2fe";
